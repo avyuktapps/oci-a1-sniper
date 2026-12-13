@@ -31,7 +31,8 @@ done
 log "AD=$AD"; log "SUBNET=$SUBNET_ID"; log "IMAGE=$IMAGE_ID"
 
 # 3. Try to launch.
-out=$(oci compute instance launch \
+# --no-retry: one request per run; the CLI's built-in retries just add to "TooManyRequests".
+out=$(oci --no-retry compute instance launch \
   --compartment-id "$COMPARTMENT_ID" \
   --availability-domain "$AD" \
   --display-name "$INSTANCE_NAME" \
