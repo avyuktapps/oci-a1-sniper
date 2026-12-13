@@ -1,0 +1,84 @@
+name: Grab Oracle Always Free A1 VM
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # every 5 minutes (GitHub may delay runs a little)
+  workflow_dispatch: {}
+
+concurrency:
+  group: oci-a1
+  cancel-in-progress: false
+
+permissions:
+  actions: write   # lets the job disable this workflow once the VM exists
+  issues: write    # lets the job open a "VM is ready" issue (you get an email)
+  contents: read
+
+env:
+  INSTANCE_NAME: nebula-arm
+  SUBNET_NAME: public subnet-nebula-vcn
+  OCPUS: "2"
+  MEMORY_GB: "12"
+  BOOT_GB: "200"
+
+jobs:
+  try-launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install OCI CLI
+        run: pip install -r requirements.txt
+
+      - name: Write OCI config
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=$OCI_USER_OCID
+          fingerprint=$OCI_FINGERPRINT
+          tenancy=$OCI_TENANCY_OCID
+          region=$OCI_REGION
+          key_file=$HOME/.oci/key.pem
+          EOF
+          chmod 600 ~/.oci/config
+          printf '%s\n' "$SSH_PUBLIC_KEY" > ~/ssh_key.pub
+
+      - name: Try to launch instance
+        id: launch
+        env:
+          COMPARTMENT_ID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+        run: |
+          set +e
+          bash scripts/launch.sh
+          rc=$?
+          if [ $rc -eq 0 ]; then echo "done=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ $rc -eq 10 ]; then echo "done=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          exit $rc
+
+      - name: Success - notify and stop retrying
+        if: steps.launch.outputs.done == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Oracle A1 VM '${INSTANCE_NAME}' is ready" \
+            --body "Instance OCID: ${{ steps.launch.outputs.instance_id }}. Find its public IP in the OCI console (Compute > Instances). The retry workflow has been disabled." || true
+          gh workflow disable "${{ github.workflow }}" --repo "$GITHUB_REPOSITORY"
