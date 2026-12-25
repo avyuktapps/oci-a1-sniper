@@ -17,8 +17,8 @@ permissions:
 env:
   INSTANCE_NAME: nebula-arm
   SUBNET_NAME: public subnet-nebula-vcn
-  OCPUS: "1"
-  MEMORY_GB: "6"
+  OCPUS: "2"
+  MEMORY_GB: "12"
   BOOT_GB: "200"
 
 jobs:
